@@ -3,3 +3,4 @@ langgraph
 langchain-groq
 langchain-community
 python-dotenv
+textstat

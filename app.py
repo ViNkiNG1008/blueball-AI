@@ -63,3 +63,16 @@ if user_input:
             st.session_state.messages = result["messages"]
             final_answer = st.session_state.messages[-1].content
             st.markdown(final_answer)
+
+            # Print-only, server-side check - shows up in your deployment
+            # logs, not on the page, so you can still verify the loop is
+            # working without exposing raw metrics to visitors.
+            print(
+                f"[readability={result.get('readability_score')}, "
+                f"revisions={result.get('revision_count')}]"
+            )
+
+        full_answer = result.get("full_answer")
+        if full_answer:
+            with st.expander("See the full reasoning"):
+                st.markdown(full_answer)
