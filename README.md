@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/bb.jpg" alt="Blueball AI logo" width="120" />
+</p>
+
 # Blueball AI: Skip the Irritation
 
 A conversational AI chatbot built with a LangGraph state-graph workflow and
@@ -6,35 +10,55 @@ Streamlit interface.
 
 Tavily search is wired in as a tool node, so the agent can fetch live web
 results and ground its answers in current information beyond the model's
-training data. Graph-based conditional routing lets the agent decide, per
-query, whether to answer directly or call the search tool — and if it
-searches, it loops back and synthesizes the retrieved content into a final
-response.
+training data. The graph is split into two stages — a **solve** stage that
+reasons through the question with no length constraint, and a **simplify**
+stage that rephrases that already-correct answer into short, plain
+language. A readability check scores every simplified answer and sends it
+back for a rewrite (up to two tries) if it's still too dense — so brevity
+never comes at the cost of the reasoning stage cutting corners.
 
 ## How it works
 
 ```
-START -> chatbot node (Groq LLM)
+START -> solve (Groq LLM, reasons fully - no brevity limit)
               |
-       conditional edge: did the model request a tool call?
-              |
-        NO -> END (direct answer)
-        YES -> tools node (Tavily search) -> back to chatbot node -> END
+     conditional edge: tool call requested?
+       YES -> tools (Tavily search) -> back to solve
+       NO  -> simplify (rephrases into short, plain language)
+                    |
+              simplicity_check (scores readability)
+                    |
+       conditional edge: passes the bar, or out of retries?
+       YES -> END
+       NO  -> request_rewrite -> back to simplify
 ```
+
+`solve` is the only stage allowed to reason and use the search tool. It's
+told explicitly to work through every part of a multi-step question before
+concluding, rather than jumping to a shortcut answer. Its raw output is
+never shown to the user directly — `simplify` turns it into a short,
+jargon-free version, and `simplicity_check` (using the `textstat` library's
+Flesch reading-ease score) verifies that version is actually easy to read
+before it's shown. If it fails the check, `request_rewrite` sends it back
+to `simplify` with specific feedback — never back to `solve`, so a retry
+can't accidentally change what the answer says, only how it's phrased.
 
 A system prompt is prepended to every LLM call to set the assistant's
 persona and behavior, and the full conversation history is resent on every
 turn so multi-turn context (e.g. follow-up questions like "how old is he?")
 works correctly.
 
-- `state.py` — the shared state object passed between nodes (conversation
-  history).
+- `state.py` — the shared state passed between nodes: conversation
+  history, plus the fields driving the readability loop (`full_answer`,
+  `readability_score`, `revision_count`, `feedback`).
 - `llm.py` — sets up the Groq-hosted LLM via `langchain_groq.ChatGroq`.
 - `search_tool.py` — wraps the Tavily search API as a LangChain tool
   (basic search depth, for fast responses).
-- `graph_builder.py` — builds the actual state-graph: nodes, edges, the
-  conditional routing logic, and the system prompt.
-- `app.py` — the Streamlit chat UI, including the circular logo rendering.
+- `graph_builder.py` — builds the state-graph: the solve/simplify split,
+  the simplicity-check retry loop, all nodes, edges, and system prompts.
+- `app.py` — the Streamlit chat UI, including the circular logo rendering
+  and an optional "See the full reasoning" expander showing `solve`'s
+  un-simplified answer.
 - `assets/` — static assets (app logo).
 
 ## Setup
@@ -62,4 +86,7 @@ works correctly.
   [Groq's model list](https://console.groq.com/docs/models) and update the
   `model=` value accordingly.
 - Groq is inference-only — there's no fine-tuning here. Behavior is shaped
-  entirely through the system prompt in `graph_builder.py`.
+  entirely through the system prompts in `graph_builder.py`.
+- The readability bar (`READABILITY_THRESHOLD`) and retry limit
+  (`MAX_REVISIONS`) are constants at the top of `graph_builder.py` if you
+  want to tune how strict or lenient the simplify loop is.
