@@ -82,6 +82,42 @@ def build_vector_store(chunks: list[Document], embeddings: Embeddings) -> FAISS:
     )
 
 
+def index_files(files: list[tuple[str, bytes]], embeddings: Embeddings) -> tuple:
+    """
+    Reads, chunks and embeds uploaded files, given as (name, bytes)
+    pairs. Used by both the Streamlit app and the REST API. Returns the
+    vector store (None if nothing could be read), the names that were
+    indexed, and warnings about files that were skipped.
+    """
+    chunks, names, warnings = [], [], []
+    for name, data in files:
+        if len(data) > MAX_FILE_MB * 1024 * 1024:
+            warnings.append(f"{name} is over {MAX_FILE_MB} MB and was skipped.")
+            continue
+        try:
+            documents = load_file(name, data)
+        except Exception as error:
+            warnings.append(f"Couldn't read {name}: {error}")
+            continue
+        if not documents:
+            warnings.append(
+                f"No text found in {name} (a scanned PDF has no text to read)."
+            )
+            continue
+        chunks.extend(split_documents(documents))
+        names.append(name)
+
+    if len(chunks) > MAX_CHUNKS:
+        warnings.append(
+            f"The documents are long, so only the first {MAX_CHUNKS} "
+            "passages were indexed."
+        )
+        chunks = chunks[:MAX_CHUNKS]
+
+    store = build_vector_store(chunks, embeddings) if chunks else None
+    return store, names, warnings
+
+
 def format_source(metadata: dict) -> str:
     page = metadata.get("page")
     source = metadata.get("source", "unknown")

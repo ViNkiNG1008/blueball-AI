@@ -8,3 +8,6 @@ textstat
 fastembed
 faiss-cpu
 pypdf
+fastapi
+uvicorn
+python-multipart

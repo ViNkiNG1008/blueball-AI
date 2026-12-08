@@ -128,6 +128,37 @@ def drop_old_tool_traffic(messages: list) -> list:
     ]
 
 
+def current_turn(messages: list) -> list:
+    """The messages from the latest user question onward."""
+    last_user = max(
+        (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
+        default=0,
+    )
+    return messages[last_user:]
+
+
+def tools_used(messages: list) -> list[str]:
+    """Names of the tools called while answering the latest question."""
+    return [
+        call["name"]
+        for m in current_turn(messages)
+        if isinstance(m, AIMessage)
+        for call in m.tool_calls
+    ]
+
+
+def document_sources(messages: list) -> list[str]:
+    """Documents (and pages) that search_documents returned for the
+    latest question - each passage starts with a '[file, page N]' label."""
+    sources = []
+    for m in current_turn(messages):
+        if isinstance(m, ToolMessage) and m.name == "search_documents":
+            for label in re.findall(r"^\[(.+?)\]$", m.content, re.MULTILINE):
+                if label not in sources:
+                    sources.append(label)
+    return sources
+
+
 def build_graph(vector_store=None, doc_names=None,
                 main_model=MAIN_MODEL, simplify_model=SIMPLIFY_MODEL,
                 max_retries=2):

@@ -4,16 +4,8 @@ from dotenv import load_dotenv
 from PIL import Image, ImageDraw
 from langchain_core.messages import AIMessage, HumanMessage
 
-from graph_builder import build_graph
-from rag import (
-    MAX_CHUNKS,
-    MAX_FILE_MB,
-    SUPPORTED_TYPES,
-    FastEmbedEmbeddings,
-    build_vector_store,
-    load_file,
-    split_documents,
-)
+from graph_builder import build_graph, tools_used
+from rag import MAX_FILE_MB, SUPPORTED_TYPES, FastEmbedEmbeddings, index_files
 from usage import summarize
 
 load_dotenv()  # loads GROQ_API_KEY / TAVILY_API_KEY from a local .env file
@@ -54,38 +46,6 @@ def get_embeddings() -> FastEmbedEmbeddings:
     return FastEmbedEmbeddings()
 
 
-def index_files(files) -> tuple:
-    """Reads, chunks and embeds the uploaded files. Returns the vector
-    store (or None), the names that were indexed, and any warnings."""
-    chunks, names, warnings = [], [], []
-    for f in files:
-        if f.size > MAX_FILE_MB * 1024 * 1024:
-            warnings.append(f"{f.name} is over {MAX_FILE_MB} MB and was skipped.")
-            continue
-        try:
-            documents = load_file(f.name, f.getvalue())
-        except Exception as error:
-            warnings.append(f"Couldn't read {f.name}: {error}")
-            continue
-        if not documents:
-            warnings.append(
-                f"No text found in {f.name} (a scanned PDF has no text to read)."
-            )
-            continue
-        chunks.extend(split_documents(documents))
-        names.append(f.name)
-
-    if len(chunks) > MAX_CHUNKS:
-        warnings.append(
-            f"The documents are long, so only the first {MAX_CHUNKS} "
-            "passages were indexed."
-        )
-        chunks = chunks[:MAX_CHUNKS]
-
-    store = build_vector_store(chunks, get_embeddings()) if chunks else None
-    return store, names, warnings
-
-
 if "messages" not in st.session_state:
     st.session_state.messages = []
 if "usage" not in st.session_state:
@@ -114,7 +74,9 @@ with st.sidebar:
         names, warnings = [], []
         if doc_key:
             with st.spinner("Indexing your documents..."):
-                store, names, warnings = index_files(uploaded)
+                store, names, warnings = index_files(
+                    [(f.name, f.getvalue()) for f in uploaded], get_embeddings()
+                )
         st.session_state.graph = build_graph(vector_store=store, doc_names=names)
         st.session_state.doc_key = doc_key
         st.session_state.doc_names = names
@@ -183,22 +145,12 @@ if user_input:
             # Print-only, server-side check - shows up in your deployment
             # logs, not on the page, so you can still verify the loop is
             # working without exposing raw metrics to visitors.
-            turn_start = max(
-                i for i, m in enumerate(result["messages"])
-                if isinstance(m, HumanMessage)
-            )
-            tools_used = [
-                call["name"]
-                for m in result["messages"][turn_start:]
-                if isinstance(m, AIMessage)
-                for call in m.tool_calls
-            ]
             turn_usage = summarize(result.get("usage", []))
             st.session_state.usage += result.get("usage", [])
             print(
                 f"[readability={result.get('readability_score')}, "
                 f"revisions={result.get('revision_count')}, "
-                f"tools={tools_used}, "
+                f"tools={tools_used(result['messages'])}, "
                 f"llm_calls={turn_usage['llm_calls']}, "
                 f"tokens={turn_usage['input_tokens']}+{turn_usage['output_tokens']}, "
                 f"cost=${turn_usage['cost_usd']:.5f}, "

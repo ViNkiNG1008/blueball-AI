@@ -74,6 +74,10 @@ works correctly.
 - `app.py` — the Streamlit chat UI, including the sidebar document
   uploader, the circular logo rendering, and an optional "See the full reasoning" expander showing `solve`'s
   un-simplified answer.
+- `api.py` — the REST API (FastAPI): the same agent over HTTP, with
+  sessions that hold each conversation's documents and history.
+- `tests/` — `pytest` tests for the API and the core helpers. The model
+  and embeddings are replaced with fakes, so they run offline in seconds.
 - `evals/` — the evaluation suite: sample documents, test questions
   with reference answers, the runner, and the latest results.
 - `assets/` — static assets (app logo).
@@ -95,6 +99,29 @@ To cut cost, `simplify` runs on the smaller `gpt-oss-20b` model. It only
 rephrases an answer `solve` has already worked out, so it doesn't need
 the bigger model. The evaluations below measure what that saves, and
 whether it costs any accuracy.
+
+## REST API
+
+`api.py` serves the same agent over HTTP with FastAPI, so a web or
+mobile front end, or another backend service, can use it and get JSON
+back. Interactive docs are at `/docs` once it's running.
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/health` | Status check |
+| `POST` | `/documents` | Upload PDF, TXT or MD files (multipart) to a session; returns the indexed files and any skipped ones |
+| `POST` | `/chat` | `{"message": ..., "session_id": ...}` → the answer, full reasoning, sources, tools used, and tokens/cost |
+| `DELETE` | `/sessions/{session_id}` | Forget a session's documents and history |
+
+Leave out `session_id` to start a new session; the response returns its
+id. Sessions are kept in memory (the 100 most recent). A rate limit at
+the model provider returns `503` with a "try again" message.
+
+```
+curl -X POST http://127.0.0.1:8000/documents -F "files=@policy.pdf"
+curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
+     -d '{"session_id": "<id from above>", "message": "What is the hotel limit in Mumbai?"}'
+```
 
 ## Evaluations
 
@@ -136,7 +163,18 @@ against any accuracy loss. The run writes a comparison table to
 ```
    streamlit run app.py
 ```
-5. Optional: run the evaluations (about 5 minutes on Groq's free tier):
+5. Run the REST API instead (docs at http://127.0.0.1:8000/docs):
+```
+   uvicorn api:app --reload
+```
+6. Run the tests (no API keys needed):
+```
+   pip install -r requirements-dev.txt
+   pytest
+```
+7. Optional: run the evaluations. One full run uses about 100,000
+   tokens of the 120B model, half of Groq's free daily allowance, and
+   takes about 15 minutes because of the per-minute limit:
 ```
    python evals/run.py
 ```
