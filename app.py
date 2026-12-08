@@ -1,3 +1,4 @@
+import groq
 import streamlit as st
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw
@@ -154,10 +155,27 @@ if user_input:
         st.markdown(user_input)
 
     with st.chat_message("assistant"):
+        result = None
         with st.spinner("Thinking..."):
-            result = st.session_state.graph.invoke(
-                {"messages": st.session_state.messages}
-            )
+            try:
+                result = st.session_state.graph.invoke(
+                    {"messages": st.session_state.messages}
+                )
+            except groq.RateLimitError as error:
+                # Free-tier token limits: say so plainly instead of
+                # showing visitors a traceback. Details go to the logs.
+                print(f"[rate limit] {error}", flush=True)
+                st.session_state.messages.pop()  # let them ask again
+                st.warning(
+                    "Blueball AI has reached its usage limit with the AI "
+                    "provider for now. Please try again in a few minutes."
+                )
+            except groq.APIError as error:
+                print(f"[groq error] {error}", flush=True)
+                st.session_state.messages.pop()
+                st.error("Couldn't reach the AI service. Please try again.")
+
+        if result is not None:
             st.session_state.messages = result["messages"]
             final_answer = st.session_state.messages[-1].content
             st.markdown(final_answer)
@@ -188,10 +206,10 @@ if user_input:
                 flush=True,
             )
 
-        full_answer = result.get("full_answer")
-        if full_answer:
-            with st.expander("See the full reasoning"):
-                st.markdown(full_answer)
+            full_answer = result.get("full_answer")
+            if full_answer:
+                with st.expander("See the full reasoning"):
+                    st.markdown(full_answer)
 
 # Session usage, collapsed at the bottom of the sidebar. Drawn last so it
 # includes the turn that just ran.

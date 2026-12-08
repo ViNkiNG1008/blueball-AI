@@ -6,4 +6,5 @@ langchain-text-splitters
 python-dotenv
 textstat
 fastembed
+faiss-cpu
 pypdf

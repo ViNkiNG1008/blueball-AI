@@ -1,10 +1,11 @@
 from io import BytesIO
 
 from fastembed import TextEmbedding
+from langchain_community.vectorstores import FAISS
+from langchain_community.vectorstores.utils import DistanceStrategy
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.tools import tool
-from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
@@ -67,15 +68,18 @@ def split_documents(documents: list[Document]) -> list[Document]:
     return splitter.split_documents(documents)
 
 
-def build_vector_store(chunks: list[Document], embeddings: Embeddings) -> InMemoryVectorStore:
+def build_vector_store(chunks: list[Document], embeddings: Embeddings) -> FAISS:
     """
-    Embeds the chunks into an in-memory store. It lives only in the
-    visitor's session - nothing is written to disk or shared between
-    visitors.
+    Embeds the chunks into a FAISS index held in memory. It lives only
+    in the visitor's session - nothing is written to disk or shared
+    between visitors. The embeddings are normalized, so inner-product
+    search ranks passages by cosine similarity.
     """
-    store = InMemoryVectorStore(embeddings)
-    store.add_documents(chunks)
-    return store
+    return FAISS.from_documents(
+        chunks,
+        embeddings,
+        distance_strategy=DistanceStrategy.MAX_INNER_PRODUCT,
+    )
 
 
 def format_source(metadata: dict) -> str:
@@ -84,7 +88,7 @@ def format_source(metadata: dict) -> str:
     return f"{source}, page {page}" if page else source
 
 
-def make_document_search_tool(store: InMemoryVectorStore):
+def make_document_search_tool(store: FAISS):
     """
     Returns the 'search_documents' tool bound to this session's store.
     It's handed to 'solve' next to Tavily, so the model decides when a

@@ -64,7 +64,7 @@ works correctly.
 - `rag.py` — the document pipeline: reads uploaded files (PDF via
   `pypdf`, plain text for .txt/.md), splits them into ~800-character
   passages, embeds them with `fastembed` (`BAAI/bge-small-en-v1.5`, runs
-  on the CPU with no PyTorch), stores them in an in-memory vector store,
+  on the CPU with no PyTorch), indexes them in a FAISS vector store,
   and exposes the `search_documents` tool that returns the top 4
   passages labelled with file name and page.
 - `search_tool.py` — wraps the Tavily search API as a LangChain tool
@@ -143,7 +143,8 @@ against any accuracy loss. The run writes a comparison table to
 
 ## Notes
 
-- Uploaded documents live only in the visitor's session: nothing is
+- Uploaded documents live only in the visitor's session (the FAISS
+  index is kept in memory, not saved): nothing is
   written to disk or shared with other visitors, and they're gone when
   the tab is closed. Files over 10 MB are skipped, and scanned PDFs
   (images with no text layer) can't be read.
