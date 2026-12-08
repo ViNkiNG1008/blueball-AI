@@ -54,8 +54,13 @@ works correctly.
 
 - `state.py` — the shared state passed between nodes: conversation
   history, plus the fields driving the readability loop (`full_answer`,
-  `readability_score`, `revision_count`, `feedback`).
-- `llm.py` — sets up the Groq-hosted LLM via `langchain_groq.ChatGroq`.
+  `readability_score`, `revision_count`, `feedback`), and `usage`, one
+  record per model call or tool run.
+- `llm.py` — sets up the Groq-hosted LLMs via `langchain_groq.ChatGroq`:
+  `MAIN_MODEL` for `solve`, and a smaller `SIMPLIFY_MODEL` for
+  `simplify`.
+- `usage.py` — token, time and cost tracking: the price table per model
+  and helpers to record and total each call.
 - `rag.py` — the document pipeline: reads uploaded files (PDF via
   `pypdf`, plain text for .txt/.md), splits them into ~800-character
   passages, embeds them with `fastembed` (`BAAI/bge-small-en-v1.5`, runs
@@ -69,7 +74,50 @@ works correctly.
 - `app.py` — the Streamlit chat UI, including the sidebar document
   uploader, the circular logo rendering, and an optional "See the full reasoning" expander showing `solve`'s
   un-simplified answer.
+- `evals/` — the evaluation suite: sample documents, test questions
+  with reference answers, the runner, and the latest results.
 - `assets/` — static assets (app logo).
+
+## Usage and cost tracking
+
+Every model call records its tokens, cost and time in the graph state
+(`usage.py` has the price table). Each turn logs a line like this on the
+server:
+
+```
+[readability=81.2, revisions=0, tools=['search_documents'], llm_calls=2, tokens=1630+212, cost=$0.00044, seconds=2.9]
+```
+
+The sidebar also has a collapsed "Usage this session" panel with the
+running totals.
+
+To cut cost, `simplify` runs on the smaller `gpt-oss-20b` model. It only
+rephrases an answer `solve` has already worked out, so it doesn't need
+the bigger model. The evaluations below measure what that saves, and
+whether it costs any accuracy.
+
+## Evaluations
+
+`evals/run.py` asks 16 test questions over two sample policy documents
+(a travel and expense policy and a corporate card FAQ for a fictional
+company) through the same graph the app runs, and measures:
+
+- **Answer accuracy**: an LLM judge compares each answer with a
+  reference answer in `evals/cases.json`.
+- **Retrieval hit rate**: whether the passages `search_documents`
+  returned contain the evidence the answer needs.
+- **Right tool used**: documents searched when they should be, no tool
+  for small talk.
+- **Latency, tokens and cost** per question, from the usage records.
+
+The questions cover direct lookups, multi-step questions (for example,
+an intern's hotel limit for 2 nights in Delhi), questions the documents
+can't answer (the bot must say so, not invent a value) and small talk.
+
+Each configuration (which model runs `solve` and `simplify`) is scored
+separately, so the cost saving of the smaller model can be weighed
+against any accuracy loss. The run writes a comparison table to
+`evals/RESULTS.md` and per-question details to `evals/results/`.
 
 ## Setup
 
@@ -87,6 +135,10 @@ works correctly.
 4. Run it:
 ```
    streamlit run app.py
+```
+5. Optional: run the evaluations (about 5 minutes on Groq's free tier):
+```
+   python evals/run.py
 ```
 
 ## Notes
@@ -106,11 +158,11 @@ works correctly.
   after that it must answer from what it found. Without the cap, a
   model looking for something that isn't there keeps searching.
 - The upload limit is set to 10 MB in `.streamlit/config.toml`.
-
-- The LLM model is set in `llm.py`. Groq periodically retires older model
+- The models are set in `llm.py`, and can be overridden with the
+  `MAIN_MODEL` and `SIMPLIFY_MODEL` environment variables. Groq periodically retires older model
   IDs — if you hit a `groq.NotFoundError: model does not exist`, check
   [Groq's model list](https://console.groq.com/docs/models) and update the
-  `model=` value accordingly.
+  model names (and their prices in `usage.py`) accordingly.
 - Groq is inference-only — there's no fine-tuning here. Behavior is shaped
   entirely through the system prompts in `graph_builder.py`.
 - The readability bar (`READABILITY_THRESHOLD`) and retry limit

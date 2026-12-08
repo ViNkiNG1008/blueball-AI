@@ -13,6 +13,7 @@ from rag import (
     load_file,
     split_documents,
 )
+from usage import summarize
 
 load_dotenv()  # loads GROQ_API_KEY / TAVILY_API_KEY from a local .env file
 
@@ -86,6 +87,8 @@ def index_files(files) -> tuple:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "usage" not in st.session_state:
+    st.session_state.usage = []  # every model call this session
 if "uploader_key" not in st.session_state:
     st.session_state.uploader_key = 0
 if "doc_key" not in st.session_state:
@@ -172,13 +175,33 @@ if user_input:
                 if isinstance(m, AIMessage)
                 for call in m.tool_calls
             ]
+            turn_usage = summarize(result.get("usage", []))
+            st.session_state.usage += result.get("usage", [])
             print(
                 f"[readability={result.get('readability_score')}, "
                 f"revisions={result.get('revision_count')}, "
-                f"tools={tools_used}]"
+                f"tools={tools_used}, "
+                f"llm_calls={turn_usage['llm_calls']}, "
+                f"tokens={turn_usage['input_tokens']}+{turn_usage['output_tokens']}, "
+                f"cost=${turn_usage['cost_usd']:.5f}, "
+                f"seconds={turn_usage['seconds']:.1f}]",
+                flush=True,
             )
 
         full_answer = result.get("full_answer")
         if full_answer:
             with st.expander("See the full reasoning"):
                 st.markdown(full_answer)
+
+# Session usage, collapsed at the bottom of the sidebar. Drawn last so it
+# includes the turn that just ran.
+if st.session_state.usage:
+    totals = summarize(st.session_state.usage)
+    with st.sidebar.expander("Usage this session"):
+        st.markdown(
+            f"- Model calls: {totals['llm_calls']}\n"
+            f"- Tokens: {totals['input_tokens']:,} in, "
+            f"{totals['output_tokens']:,} out\n"
+            f"- Estimated cost: ${totals['cost_usd']:.4f}\n"
+            f"- Model and search time: {totals['seconds']:.1f} s"
+        )

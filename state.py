@@ -1,3 +1,4 @@
+import operator
 from typing import Annotated, Optional
 from typing_extensions import TypedDict
 from langgraph.graph.message import add_messages
@@ -26,6 +27,10 @@ class State(TypedDict):
     to clean up the same draft and emptying the list by mistake.
     'feedback' carries the specific readability note into the next
     simplify attempt without it becoming part of the visible history.
+
+    'usage' gets one entry per model call or tool run this turn (node,
+    model, tokens, cost, seconds - see usage.py). Nodes return new
+    entries and the reducer appends them.
     """
     messages: Annotated[list, add_messages]
     full_answer: Optional[str]
@@ -33,3 +38,4 @@ class State(TypedDict):
     readability_score: Optional[float]
     revision_count: int
     feedback: Optional[str]
+    usage: Annotated[list, operator.add]

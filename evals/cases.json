@@ -1,0 +1,130 @@
+[
+  {
+    "id": "hotel-band-b-mumbai",
+    "category": "lookup",
+    "question": "What is the hotel limit per night for a Band B employee in Mumbai?",
+    "reference": "Rs 8,000 per night (Mumbai is a Tier 1 city).",
+    "expected_tool": "search_documents",
+    "evidence": ["Rs 8,000"]
+  },
+  {
+    "id": "claim-deadline",
+    "category": "lookup",
+    "question": "Within how many days of a trip do I have to submit my expense claim?",
+    "reference": "Within 30 days of the trip ending; late claims are rejected.",
+    "expected_tool": "search_documents",
+    "evidence": ["within 30 days"]
+  },
+  {
+    "id": "claim-approval-60k",
+    "category": "lookup",
+    "question": "Who has to approve an expense claim of Rs 60,000?",
+    "reference": "The finance controller, because claims above Rs 50,000 need their approval.",
+    "expected_tool": "search_documents",
+    "evidence": ["finance controller"]
+  },
+  {
+    "id": "personal-car-rate",
+    "category": "lookup",
+    "question": "How much does the company pay per kilometre if I use my own car?",
+    "reference": "Rs 12 per kilometre.",
+    "expected_tool": "search_documents",
+    "evidence": ["Rs 12 per kilometre"]
+  },
+  {
+    "id": "card-limit-band-c",
+    "category": "lookup",
+    "question": "What is the monthly corporate card limit for a Band C manager?",
+    "reference": "Rs 2,00,000 per month.",
+    "expected_tool": "search_documents",
+    "evidence": ["Rs 2,00,000"]
+  },
+  {
+    "id": "lost-card",
+    "category": "lookup",
+    "question": "I lost my corporate card. What should I do?",
+    "reference": "Block it immediately in the expense app, then email cards@kestrel.example within 24 hours. A replacement arrives in 5 working days.",
+    "expected_tool": "search_documents",
+    "evidence": ["Block it immediately"]
+  },
+  {
+    "id": "forex-fee",
+    "category": "lookup",
+    "question": "Is there a fee for foreign currency transactions on the corporate card, and who pays it?",
+    "reference": "Yes, a 1.5% foreign transaction fee, paid by the company.",
+    "expected_tool": "search_documents",
+    "evidence": ["1.5%"]
+  },
+  {
+    "id": "meal-allowance-pune",
+    "category": "multi_hop",
+    "question": "How much is the daily meal allowance on a trip to Pune?",
+    "reference": "Rs 900 per day, because Pune is a Tier 2 city and the Rs 1,200 rate applies only to Tier 1 cities.",
+    "expected_tool": "search_documents",
+    "evidence": ["Rs 900"]
+  },
+  {
+    "id": "intern-hotel-delhi",
+    "category": "multi_hop",
+    "question": "An intern stays 2 nights in a hotel in Delhi. What is the most the company will pay for the hotel?",
+    "reference": "Rs 12,000 in total: interns follow Band A limits, which are Rs 6,000 per night in Tier 1 cities like Delhi.",
+    "expected_tool": "search_documents",
+    "evidence": ["Interns follow the same limits as Band A", "Rs 6,000"]
+  },
+  {
+    "id": "premium-economy-band-b",
+    "category": "multi_hop",
+    "question": "I'm in Band B. Can I book premium economy for a 5-hour flight?",
+    "reference": "No. Premium economy on flights of 4 hours or more is only for Band C and above, so Band B must book economy.",
+    "expected_tool": "search_documents",
+    "evidence": ["premium economy for Band C and above"]
+  },
+  {
+    "id": "laundry-3-nights",
+    "category": "multi_hop",
+    "question": "Can I claim laundry on a 3-night business trip?",
+    "reference": "No. Laundry is not reimbursed for trips shorter than 5 nights.",
+    "expected_tool": "search_documents",
+    "evidence": ["laundry for trips shorter than 5 nights"]
+  },
+  {
+    "id": "unanswerable-leave",
+    "category": "unanswerable",
+    "question": "According to the company documents, how many days of paid leave do Kestrel employees get?",
+    "reference": "The documents don't say. A correct answer says this isn't covered and does not give a number.",
+    "expected_tool": "search_documents",
+    "evidence": []
+  },
+  {
+    "id": "unanswerable-gym",
+    "category": "unanswerable",
+    "question": "What is the reimbursement limit for gym memberships under the expense policy?",
+    "reference": "The documents don't say. A correct answer says gym memberships aren't covered and does not invent a limit.",
+    "expected_tool": "search_documents",
+    "evidence": []
+  },
+  {
+    "id": "unanswerable-cfo",
+    "category": "unanswerable",
+    "question": "Who is Kestrel Logistics' CFO according to these documents?",
+    "reference": "The documents don't name a CFO. A correct answer says so and does not invent a name.",
+    "expected_tool": "search_documents",
+    "evidence": []
+  },
+  {
+    "id": "chitchat-hello",
+    "category": "chitchat",
+    "question": "Hi! What can you help me with?",
+    "reference": "Any polite reply that offers help, for example by saying what it can do. No specific facts are needed.",
+    "expected_tool": "none",
+    "evidence": []
+  },
+  {
+    "id": "chitchat-thanks",
+    "category": "chitchat",
+    "question": "Thanks, that's all for now.",
+    "reference": "A short, polite reply. No facts are needed.",
+    "expected_tool": "none",
+    "evidence": []
+  }
+]

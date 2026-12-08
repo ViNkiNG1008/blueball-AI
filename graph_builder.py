@@ -3,13 +3,15 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import RemoveMessage
 from langgraph.prebuilt import ToolNode
 import re
+import time
 
 import textstat
 
 from state import State
-from llm import get_llm
+from llm import MAIN_MODEL, SIMPLIFY_MODEL, get_llm
 from search_tool import get_search_tool
 from rag import make_document_search_tool
+from usage import usage_entry
 
 
 SOLVE_SYSTEM_PROMPT = SystemMessage(content=(
@@ -126,7 +128,9 @@ def drop_old_tool_traffic(messages: list) -> list:
     ]
 
 
-def build_graph(vector_store=None, doc_names=None):
+def build_graph(vector_store=None, doc_names=None,
+                main_model=MAIN_MODEL, simplify_model=SIMPLIFY_MODEL,
+                max_retries=2):
     """
     Builds and compiles the agent's state-graph.
 
@@ -148,8 +152,13 @@ def build_graph(vector_store=None, doc_names=None):
     If 'vector_store' is given (the visitor uploaded documents), a
     'search_documents' tool is added next to Tavily, and 'solve' is
     told which files exist. Without it, the graph works as before.
+
+    'solve' runs on 'main_model'; 'simplify' only rephrases, so it can
+    use a smaller 'simplify_model'. Every model call and tool run adds
+    an entry to 'usage' (tokens, cost, seconds).
     """
-    llm = get_llm()
+    llm = get_llm(main_model, max_retries)
+    simplify_llm = get_llm(simplify_model, max_retries)
     tools = [get_search_tool()]
     system_prompts = [SOLVE_SYSTEM_PROMPT]
     if vector_store is not None:
@@ -160,6 +169,7 @@ def build_graph(vector_store=None, doc_names=None):
     llm_with_tools = llm.bind_tools(tools)
 
     def solve_node(state: State):
+        started = time.perf_counter()
         if count_tool_rounds(state["messages"]) >= MAX_TOOL_ROUNDS:
             # Out of searches: call the model without tools so it has to
             # answer from what it already found.
@@ -167,13 +177,25 @@ def build_graph(vector_store=None, doc_names=None):
         else:
             messages = system_prompts + drop_old_tool_traffic(state["messages"])
             response = llm_with_tools.invoke(messages)
+        usage = [usage_entry("solve", main_model, response,
+                             time.perf_counter() - started)]
         if getattr(response, "tool_calls", None):
             # Tool call: this DOES need to be visible, so ToolNode and
             # the model can see it on the next turn.
-            return {"messages": [response], "needs_tools": True}
+            return {"messages": [response], "needs_tools": True, "usage": usage}
         # Final answer: kept private in full_answer. Never added to
         # messages - only the simplified version will be.
-        return {"full_answer": response.content, "needs_tools": False}
+        return {"full_answer": response.content, "needs_tools": False,
+                "usage": usage}
+
+    tool_node = ToolNode(tools)
+
+    def tools_node(state: State):
+        started = time.perf_counter()
+        result = tool_node.invoke(state)
+        result["usage"] = [usage_entry("tools", None,
+                                       seconds=time.perf_counter() - started)]
+        return result
 
     def route_after_solve(state: State):
         if state.get("needs_tools"):
@@ -190,7 +212,10 @@ def build_graph(vector_store=None, doc_names=None):
             messages.append(SystemMessage(content=feedback))
         messages.append(HumanMessage(content=full_answer))
 
-        short_response = llm.invoke(messages)
+        started = time.perf_counter()
+        short_response = simplify_llm.invoke(messages)
+        usage = [usage_entry("simplify", simplify_model, short_response,
+                             time.perf_counter() - started)]
 
         update_messages = []
         if revision_count > 0:
@@ -201,7 +226,7 @@ def build_graph(vector_store=None, doc_names=None):
             update_messages.append(RemoveMessage(id=previous_attempt.id))
         update_messages.append(short_response)
 
-        return {"messages": update_messages, "feedback": None}
+        return {"messages": update_messages, "feedback": None, "usage": usage}
 
     def simplicity_check_node(state: State):
         last_message = state["messages"][-1]
@@ -232,7 +257,7 @@ def build_graph(vector_store=None, doc_names=None):
     graph = StateGraph(State)
 
     graph.add_node("solve", solve_node)
-    graph.add_node("tools", ToolNode(tools))
+    graph.add_node("tools", tools_node)
     graph.add_node("simplify", simplify_node)
     graph.add_node("simplicity_check", simplicity_check_node)
     graph.add_node("request_rewrite", request_rewrite_node)
