@@ -10,7 +10,10 @@ Streamlit interface.
 
 Tavily search is wired in as a tool node, so the agent can fetch live web
 results and ground its answers in current information beyond the model's
-training data. The graph is split into two stages — a **solve** stage that
+training data. Visitors can also upload their own PDF, TXT or Markdown
+files in the sidebar and ask questions about them (RAG): the files are
+split into passages, embedded, and searched through a second tool, so
+answers can quote and cite the documents. The graph is split into two stages — a **solve** stage that
 reasons through the question with no length constraint, and a **simplify**
 stage that rephrases that already-correct answer into short, plain
 language. A readability check scores every simplified answer and sends it
@@ -23,7 +26,8 @@ never comes at the cost of the reasoning stage cutting corners.
 START -> solve (Groq LLM, reasons fully - no brevity limit)
               |
      conditional edge: tool call requested?
-       YES -> tools (Tavily search) -> back to solve
+       YES -> tools (Tavily search, or search_documents
+                     if files were uploaded) -> back to solve
        NO  -> simplify (rephrases into short, plain language)
                     |
               simplicity_check (scores readability)
@@ -33,7 +37,7 @@ START -> solve (Groq LLM, reasons fully - no brevity limit)
        NO  -> request_rewrite -> back to simplify
 ```
 
-`solve` is the only stage allowed to reason and use the search tool. It's
+`solve` is the only stage allowed to reason and use the search tools. It's
 told explicitly to work through every part of a multi-step question before
 concluding, rather than jumping to a shortcut answer. Its raw output is
 never shown to the user directly — `simplify` turns it into a short,
@@ -52,12 +56,18 @@ works correctly.
   history, plus the fields driving the readability loop (`full_answer`,
   `readability_score`, `revision_count`, `feedback`).
 - `llm.py` — sets up the Groq-hosted LLM via `langchain_groq.ChatGroq`.
+- `rag.py` — the document pipeline: reads uploaded files (PDF via
+  `pypdf`, plain text for .txt/.md), splits them into ~800-character
+  passages, embeds them with `fastembed` (`BAAI/bge-small-en-v1.5`, runs
+  on the CPU with no PyTorch), stores them in an in-memory vector store,
+  and exposes the `search_documents` tool that returns the top 4
+  passages labelled with file name and page.
 - `search_tool.py` — wraps the Tavily search API as a LangChain tool
   (basic search depth, for fast responses).
 - `graph_builder.py` — builds the state-graph: the solve/simplify split,
   the simplicity-check retry loop, all nodes, edges, and system prompts.
-- `app.py` — the Streamlit chat UI, including the circular logo rendering
-  and an optional "See the full reasoning" expander showing `solve`'s
+- `app.py` — the Streamlit chat UI, including the sidebar document
+  uploader, the circular logo rendering, and an optional "See the full reasoning" expander showing `solve`'s
   un-simplified answer.
 - `assets/` — static assets (app logo).
 
@@ -80,6 +90,22 @@ works correctly.
 ```
 
 ## Notes
+
+- Uploaded documents live only in the visitor's session: nothing is
+  written to disk or shared with other visitors, and they're gone when
+  the tab is closed. Files over 10 MB are skipped, and scanned PDFs
+  (images with no text layer) can't be read.
+- The embedding model (~130 MB) is downloaded the first time someone
+  uploads a file after the server starts, so that first upload takes a
+  little longer. It's then cached for every visitor.
+- Tool calls and tool results from earlier turns are left out of what
+  `solve` sees, so document passages and web results don't pile up in
+  every prompt. Chunk size, overlap and passages per search are
+  constants at the top of `rag.py`.
+- `solve` may run at most `MAX_TOOL_ROUNDS` (3) searches per question;
+  after that it must answer from what it found. Without the cap, a
+  model looking for something that isn't there keeps searching.
+- The upload limit is set to 10 MB in `.streamlit/config.toml`.
 
 - The LLM model is set in `llm.py`. Groq periodically retires older model
   IDs — if you hit a `groq.NotFoundError: model does not exist`, check

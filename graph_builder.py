@@ -1,12 +1,15 @@
-from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import RemoveMessage
 from langgraph.prebuilt import ToolNode
+import re
+
 import textstat
 
 from state import State
 from llm import get_llm
 from search_tool import get_search_tool
+from rag import make_document_search_tool
 
 
 SOLVE_SYSTEM_PROMPT = SystemMessage(content=(
@@ -25,19 +28,111 @@ SIMPLIFY_SYSTEM_PROMPT = SystemMessage(content=(
     "the conclusion or add new reasoning, only rephrase it. Keep it to "
     "2-4 sentences by default, or a short list of at most 4 bullet "
     "points if steps were involved. Lead with the answer itself in the "
-    "first sentence."
+    "first sentence. If the answer names its sources (uploaded "
+    "documents, pages or websites), keep a short mention of them at "
+    "the end, like '(Source: report.pdf, page 3)'. Keep any "
+    "instruction to the user accurate - for example, documents are "
+    "uploaded in the sidebar, not pasted into the chat."
 ))
 
 READABILITY_THRESHOLD = 70
 MAX_REVISIONS = 2
+# Tool rounds (web or document searches) 'solve' may use per question.
+# Without a cap a model that can't find something keeps searching, and
+# each extra round adds seconds plus rate-limit waits.
+MAX_TOOL_ROUNDS = 3
+
+NO_DOCUMENTS_PROMPT = SystemMessage(content=(
+    "No documents are uploaded right now. If the user asks about a "
+    "document, file or handbook of theirs, tell them to upload it in "
+    "the sidebar first - don't search the web for it."
+))
+
+OUT_OF_SEARCHES_PROMPT = SystemMessage(content=(
+    "You've used all the searches allowed for this question. Answer now "
+    "with what you have. If it isn't enough, say plainly what you "
+    "couldn't find."
+))
+
+# "(Source: report.pdf, page 3)" notes are left out of the readability
+# score - file names and page numbers read as "hard" words and would
+# trigger rewrites that can't make them any simpler.
+SOURCE_NOTE = re.compile(r"\(\s*sources?\s*:[^)]*\)", re.IGNORECASE)
 
 
-def build_graph():
+def documents_prompt(doc_names: list[str]) -> SystemMessage:
+    """Extra instruction for 'solve', only added when the visitor has
+    uploaded documents in this session."""
+    return SystemMessage(content=(
+        "The user has uploaded these documents: "
+        + ", ".join(doc_names)
+        + ". For any question that could be about them, call the "
+        "search_documents tool first and base your answer on the "
+        "passages it returns, naming the file (and page) you used. If "
+        "the passages don't cover the question, say so plainly, then "
+        "use web search only if the question needs outside information."
+    ))
+
+
+def count_tool_rounds(messages: list) -> int:
+    """How many times 'solve' has called tools since the latest user turn."""
+    count = 0
+    for m in reversed(messages):
+        if isinstance(m, HumanMessage):
+            break
+        if isinstance(m, AIMessage) and m.tool_calls:
+            count += 1
+    return count
+
+
+def results_as_text(messages: list) -> list:
+    """
+    For the final answer once searches run out: the current turn's tool
+    calls are replaced by their results as plain text. Groq rejects a
+    call without tools if the model still tries to use one, and that's
+    far less likely when no tool traffic is left in the prompt.
+    """
+    last_user = max(
+        i for i, m in enumerate(messages) if isinstance(m, HumanMessage)
+    )
+    results = [
+        m.content for m in messages[last_user:] if isinstance(m, ToolMessage)
+    ]
+    return drop_old_tool_traffic(messages[:last_user + 1]) + [
+        SystemMessage(content=(
+            "Search results gathered for this question:\n\n"
+            + "\n\n---\n\n".join(results)
+        )),
+        OUT_OF_SEARCHES_PROMPT,
+    ]
+
+
+def drop_old_tool_traffic(messages: list) -> list:
+    """
+    Tool calls and their results (web results, document passages) stay
+    in the history, which is resent on every turn. Only the current
+    turn needs them, so earlier ones are dropped from what 'solve' sees
+    to keep the prompt small. The stored history is not changed.
+    """
+    last_user = max(
+        (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
+        default=0,
+    )
+    return [
+        m for i, m in enumerate(messages)
+        if i >= last_user
+        or not (isinstance(m, ToolMessage)
+                or (isinstance(m, AIMessage) and m.tool_calls))
+    ]
+
+
+def build_graph(vector_store=None, doc_names=None):
     """
     Builds and compiles the agent's state-graph.
 
     Flow:
       START -> solve -> (tool call?) -> tools -> solve -> ...
+                        (tools = Tavily, plus search_documents if uploaded)
                       -> (final answer) -> simplify -> simplicity_check
                                                             |
                                           passes, or out of retries -> END
@@ -49,14 +144,29 @@ def build_graph():
     'simplify' is the only node that ever removes a message (its own
     previous attempt), which avoids the earlier bug where two different
     nodes each tried to clean up "the last draft."
+
+    If 'vector_store' is given (the visitor uploaded documents), a
+    'search_documents' tool is added next to Tavily, and 'solve' is
+    told which files exist. Without it, the graph works as before.
     """
     llm = get_llm()
-    search_tool = get_search_tool()
-    llm_with_tools = llm.bind_tools([search_tool])
+    tools = [get_search_tool()]
+    system_prompts = [SOLVE_SYSTEM_PROMPT]
+    if vector_store is not None:
+        tools.append(make_document_search_tool(vector_store))
+        system_prompts.append(documents_prompt(doc_names or []))
+    else:
+        system_prompts.append(NO_DOCUMENTS_PROMPT)
+    llm_with_tools = llm.bind_tools(tools)
 
     def solve_node(state: State):
-        messages = [SOLVE_SYSTEM_PROMPT] + state["messages"]
-        response = llm_with_tools.invoke(messages)
+        if count_tool_rounds(state["messages"]) >= MAX_TOOL_ROUNDS:
+            # Out of searches: call the model without tools so it has to
+            # answer from what it already found.
+            response = llm.invoke(system_prompts + results_as_text(state["messages"]))
+        else:
+            messages = system_prompts + drop_old_tool_traffic(state["messages"])
+            response = llm_with_tools.invoke(messages)
         if getattr(response, "tool_calls", None):
             # Tool call: this DOES need to be visible, so ToolNode and
             # the model can see it on the next turn.
@@ -95,7 +205,8 @@ def build_graph():
 
     def simplicity_check_node(state: State):
         last_message = state["messages"][-1]
-        score = textstat.flesch_reading_ease(last_message.content)
+        text = SOURCE_NOTE.sub("", last_message.content).strip()
+        score = textstat.flesch_reading_ease(text)
         return {"readability_score": score}
 
     def route_after_check(state: State):
@@ -121,7 +232,7 @@ def build_graph():
     graph = StateGraph(State)
 
     graph.add_node("solve", solve_node)
-    graph.add_node("tools", ToolNode([search_tool]))
+    graph.add_node("tools", ToolNode(tools))
     graph.add_node("simplify", simplify_node)
     graph.add_node("simplicity_check", simplicity_check_node)
     graph.add_node("request_rewrite", request_rewrite_node)

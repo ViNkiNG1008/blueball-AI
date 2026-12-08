@@ -1,0 +1,3 @@
+[server]
+# Matches MAX_FILE_MB in rag.py, so the uploader shows the real limit.
+maxUploadSize = 10
